@@ -26,6 +26,7 @@ serde = { workspace = true, features = ["derive", "std"] }
 thiserror = { workspace = true }
 vfio-bindings = { workspace = true, features = ["fam-wrappers"] }
 vfio-ioctls = { workspace = true }
+vfio-user-bindings = { workspace = true }
 vfio_user = { workspace = true }
 vm-allocator = { path = "../vm-allocator" }
 vm-device = { path = "../vm-device" }

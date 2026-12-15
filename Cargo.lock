@@ -1527,7 +1527,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "vfio-bindings",
+ "vfio-bindings 0.7.0",
+ "vfio-bindings 0.7.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "vfio-ioctls",
  "vfio_user",
  "vm-allocator",
@@ -2329,6 +2330,13 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 [[package]]
 name = "vfio-bindings"
 version = "0.7.0"
+dependencies = [
+ "vmm-sys-util",
+]
+
+[[package]]
+name = "vfio-bindings"
+version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "01ac6d51577178c2d364280bba14d43efaa948ff5557182c0fa0757207642af2"
 dependencies = [
@@ -2351,16 +2359,14 @@ dependencies = [
  "mshv-bindings",
  "mshv-ioctls",
  "thiserror",
- "vfio-bindings",
+ "vfio-bindings 0.7.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "vm-memory",
  "vmm-sys-util",
 ]
 
 [[package]]
 name = "vfio_user"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a64e7c1e41fd8574ace87ded52ff64752e821e2769077d150a0a60399b6733e"
+version = "0.1.8"
 dependencies = [
  "bitflags 2.13.2",
  "enumn",
@@ -2370,7 +2376,7 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "thiserror",
- "vfio-bindings",
+ "vfio-bindings 0.7.0",
  "vm-memory",
  "vmm-sys-util",
 ]

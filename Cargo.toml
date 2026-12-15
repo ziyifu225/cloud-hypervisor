@@ -92,7 +92,8 @@ mshv-ioctls = "0.7.1"
 seccompiler = "0.5.0"
 vfio-bindings = { version = "0.7.0", default-features = false }
 vfio-ioctls = { version = "0.10.0", default-features = false }
-vfio_user = { version = "0.1.7", default-features = false }
+vfio-user-bindings = { package = "vfio-bindings", version = "0.7.0", path = "../vfio/vfio-bindings", default-features = false }
+vfio_user = { version = "0.1.8", default-features = false }
 vhost = { version = "0.18.1", default-features = false }
 vhost-user-backend = { version = "0.24.1", default-features = false }
 virtio-bindings = "0.2.6"
@@ -143,6 +144,9 @@ uuid = { version = "1.23.2", default-features = false }
 wait-timeout = "0.2.1"
 zbus = { version = "5.15.0", default-features = false }
 zerocopy = { version = "0.8.50", default-features = false }
+
+[patch.crates-io]
+vfio_user = { path = "../vfio/vfio-user" }
 
 [workspace.lints.clippy]
 # Any clippy lint (group) in alphabetical order:
