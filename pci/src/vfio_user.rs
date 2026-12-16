@@ -8,11 +8,12 @@ use std::os::unix::prelude::AsRawFd;
 use std::sync::{Arc, Barrier, Mutex};
 use std::{io, result};
 
+use anyhow::anyhow;
 use log::{error, info};
 use thiserror::Error;
-use vfio_bindings::bindings::vfio::*;
 use vfio_ioctls::VfioIrq;
 use vfio_user::{Client, Error as VfioUserError};
+use vfio_user_bindings::bindings::vfio::*;
 use vm_allocator::{
     AddressAllocator, GuestRegion, GuestRegionError, MemorySlotAllocator, SystemAllocator,
 };
@@ -231,6 +232,15 @@ struct VfioUserClientWrapper {
 }
 
 impl Vfio for VfioUserClientWrapper {
+    fn migration_flags(&self) -> Result<Option<u64>, VfioError> {
+        let flags = self
+            .client
+            .lock()
+            .unwrap()
+            .query_migration_support()
+            .map_err(VfioError::VfioUser)?;
+        Ok(flags.filter(|flags| flags & u64::from(VFIO_MIGRATION_STOP_COPY) != 0))
+    }
     fn region_read(&self, index: u32, offset: u64, data: &mut [u8]) {
         self.client
             .lock()
