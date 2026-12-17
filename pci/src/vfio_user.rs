@@ -241,6 +241,14 @@ impl Vfio for VfioUserClientWrapper {
             .map_err(VfioError::VfioUser)?;
         Ok(flags.filter(|flags| flags & u64::from(VFIO_MIGRATION_STOP_COPY) != 0))
     }
+
+    fn set_migration_state(&self, state: VfioMigrationState) -> Result<(), VfioError> {
+        self.client
+            .lock()
+            .unwrap()
+            .set_migration_state(state.into())
+            .map_err(VfioError::VfioUser)
+    }
     fn region_read(&self, index: u32, offset: u64, data: &mut [u8]) {
         self.client
             .lock()
@@ -435,7 +443,16 @@ impl Drop for VfioUserPciDevice {
     }
 }
 
-impl Pausable for VfioUserPciDevice {}
+impl Pausable for VfioUserPciDevice {
+    fn pause(&mut self) -> Result<(), MigratableError> {
+        if self.common.migration_flags.is_some() {
+            self.common
+                .transition_migration_state_with_recovery(VfioMigrationState::Stop, None)
+                .map_err(MigratableError::Pause)?;
+        }
+        Ok(())
+    }
+    }
 
 impl Snapshottable for VfioUserPciDevice {
     fn id(&self) -> String {
