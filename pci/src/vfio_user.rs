@@ -10,9 +10,9 @@ use std::{io, result};
 
 use log::{error, info};
 use thiserror::Error;
-use vfio_bindings::bindings::vfio::*;
 use vfio_ioctls::VfioIrq;
 use vfio_user::{Client, Error as VfioUserError};
+use vfio_user_bindings::bindings::vfio::*;
 use vm_allocator::{
     AddressAllocator, GuestRegion, GuestRegionError, MemorySlotAllocator, SystemAllocator,
 };
@@ -25,7 +25,7 @@ use vmm_sys_util::eventfd::EventFd;
 
 use crate::vfio::{
     VFIO_COMMON_ID, Vfio, VfioBarMemoryRegion, VfioCommon, VfioCommonConfig, VfioError,
-    find_alignment,
+    VfioMigrationState, find_alignment,
 };
 use crate::{
     BarReprogrammingParams, PciBarConfiguration, PciBdf, PciDevice, PciDeviceError, PciSubclass,
@@ -231,6 +231,44 @@ struct VfioUserClientWrapper {
 }
 
 impl Vfio for VfioUserClientWrapper {
+    fn migration_flags(&self) -> Result<Option<u64>, VfioError> {
+        self.client
+            .lock()
+            .unwrap()
+            .query_migration_support()
+            .map_err(VfioError::VfioUser)
+    }
+
+    fn set_migration_state(&self, state: VfioMigrationState) -> Result<(), VfioError> {
+        self.client
+            .lock()
+            .unwrap()
+            .set_device_state(state.into())
+            .map_err(VfioError::VfioUser)
+    }
+
+    fn read_migration_data(&self) -> Result<Vec<u8>, VfioError> {
+        self.client
+            .lock()
+            .unwrap()
+            .read_migration_data_to_end()
+            .map_err(VfioError::VfioUser)
+    }
+
+    fn write_migration_data(&self, data: &[u8]) -> Result<(), VfioError> {
+        self.client
+            .lock()
+            .unwrap()
+            .write_migration_data_to_end(data)
+            .map_err(VfioError::VfioUser)
+    }
+
+    fn reset(&self) {
+        if let Err(e) = self.client.lock().unwrap().reset() {
+            error!("Failed resetting VFIO-user backend: {e}");
+        }
+    }
+
     fn region_read(&self, index: u32, offset: u64, data: &mut [u8]) {
         self.client
             .lock()
@@ -425,7 +463,30 @@ impl Drop for VfioUserPciDevice {
     }
 }
 
-impl Pausable for VfioUserPciDevice {}
+impl Pausable for VfioUserPciDevice {
+    fn pause(&mut self) -> Result<(), MigratableError> {
+        if self.common.migration_flags.is_some() {
+            self.common
+                .transition_migration_state_with_recovery(VfioMigrationState::Stop, None)
+                .map_err(MigratableError::Pause)?;
+        }
+        Ok(())
+    }
+
+    fn resume(&mut self) -> Result<(), MigratableError> {
+        if self.common.migration_flags.is_some() {
+            self.common
+                .transition_migration_state_with_recovery(VfioMigrationState::Running, None)
+                .map_err(MigratableError::Resume)?;
+            // RUNNING applies the imported device configuration. Configure
+            // the PCI command and interrupt eventfds once the device is active.
+            self.common
+                .sync_command_and_interrupts()
+                .map_err(|e| MigratableError::Resume(e.into()))?;
+        }
+        Ok(())
+    }
+}
 
 impl Snapshottable for VfioUserPciDevice {
     fn id(&self) -> String {
