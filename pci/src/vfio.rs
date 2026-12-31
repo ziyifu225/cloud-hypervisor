@@ -2189,7 +2189,7 @@ impl VfioCommon {
         Ok(())
     }
 
-    fn sync_command_and_interrupts(&self) -> Result<(), VfioPciError> {
+    pub(crate) fn sync_command_and_interrupts(&self) -> Result<(), VfioPciError> {
         // Push PCI_COMMAND to the device. State replay updates the shadow config
         // space but not the device, so memory decode and bus mastering would
         // otherwise stay disabled after restore.

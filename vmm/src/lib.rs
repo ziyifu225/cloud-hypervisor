@@ -750,6 +750,9 @@ pub struct Vmm {
 /// Time before aborting on the page fault connection.
 const FAULT_CONNECTION_ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
 
+// Use the precopy transport for the stop-and-copy experiment.
+const STOP_AND_COPY: bool = true;
+
 /// Just a wrapper for the data that goes into
 /// [`ReceiveMigrationState::Configured`]
 struct ReceiveMigrationConfiguredData {
@@ -1649,13 +1652,7 @@ impl Vmm {
         Ok(false)
     }
 
-    /// Performs precopy memory migration including multiple iterations.
-    ///
-    /// This includes:
-    /// - initial memory - VM is running
-    /// - multiple memory delta transmissions - VM is running
-    /// - final memory iteration - VM is paused
-    ///
+    /// Transfer memory and return the snapshot if taken before the full copy.
     /// Stores the [finalized] [`MemoryMigrationContext`] in the provided
     /// [`OngoingMigrationContext`].
     ///
@@ -1667,30 +1664,40 @@ impl Vmm {
         mem_send: &mut SendAdditionalConnections,
         ctx: &mut OngoingMigrationContext,
         cancel_migration: &AtomicBool,
-    ) -> result::Result<(), MigratableError> {
+    ) -> result::Result<Option<(Snapshot, Duration)>, MigratableError> {
         let mut mem_ctx = MemoryMigrationContext::new();
 
-        vm.start_dirty_log()?;
-        let remaining = Self::do_memory_iterations(
-            vm,
-            socket,
-            &mut mem_ctx,
-            // We bind send_data_migration to the callback
-            |ctx| Self::is_precopy_converged(ctx, send_data_migration),
-            mem_send,
-            cancel_migration,
-        )?;
+        let remaining = if STOP_AND_COPY {
+            None
+        } else {
+            vm.start_dirty_log()?;
+            Some(Self::do_memory_iterations(
+                vm,
+                socket,
+                &mut mem_ctx,
+                |ctx| Self::is_precopy_converged(ctx, send_data_migration),
+                mem_send,
+                cancel_migration,
+            )?)
+        };
         let downtime_begin = Instant::now();
         if vm.get_state() != VmState::Paused {
             vm.pause()?;
         }
 
-        // Send last batch of dirty pages: final iteration
+        // A device can still write guest RAM while its state is being saved.
+        let snapshot = if STOP_AND_COPY {
+            Some(measure_ok(|| vm.snapshot())?)
+        } else {
+            None
+        };
+
         {
             let iteration_begin = Instant::now();
-
-            let final_dirty_log = vm.dirty_log()?;
-            let final_table = remaining.merge(final_dirty_log);
+            let final_table = match remaining {
+                Some(remaining) => remaining.merge(vm.dirty_log()?),
+                None => vm.memory_range_table(MemoryRangePolicy::Full)?,
+            };
 
             mem_ctx.update_metrics_before_transfer(iteration_begin, &final_table);
             let transfer_begin = Instant::now();
@@ -1700,11 +1707,11 @@ impl Vmm {
             mem_ctx.iteration += 1;
         }
         mem_ctx.finalize();
-        info!("Precopy complete: {mem_ctx}");
+        info!("Memory transfer complete: {mem_ctx}");
         ctx.set_vm_paused(downtime_begin, mem_ctx)
             .expect("migration context should transition to VmPaused after memory migration");
 
-        Ok(())
+        Ok(snapshot)
     }
 
     /// Performs a migration.
@@ -1776,6 +1783,7 @@ impl Vmm {
         }
 
         // Memory transfer
+        let mut early_snapshot = None;
         match (memory_mode, &mut socket) {
             (
                 MigrationMode::Precopy,
@@ -1790,7 +1798,7 @@ impl Vmm {
                     cancel_migration,
                 )?;
 
-                Self::do_memory_migration(
+                early_snapshot = Self::do_memory_migration(
                     vm,
                     &mut socket,
                     send_data_migration,
@@ -1870,7 +1878,7 @@ impl Vmm {
             None
         };
 
-        let (vm_snapshot, snapshot_duration) = measure_ok(|| {
+        let capture_snapshot = || {
             // Capture snapshot. This may have side effects, e.g. vhost-user backend inflight drain
             let snapshot = vm.snapshot()?;
 
@@ -1886,7 +1894,11 @@ impl Vmm {
                 )?;
             }
             Ok(snapshot)
-        })?;
+        };
+        let (vm_snapshot, snapshot_duration) = match early_snapshot {
+            Some(snapshot) => snapshot,
+            None => measure_ok(capture_snapshot)?,
+        };
 
         let (_, send_snapshot_duration) =
             measure_ok(|| transport::send_state(&mut socket, &vm_snapshot))?;
@@ -1930,7 +1942,7 @@ impl Vmm {
         debug!("Downtime breakdown: {}", ctx.downtime_ctx);
 
         // Stop logging dirty pages
-        if matches!(memory_mode, MigrationMode::Precopy) {
+        if !STOP_AND_COPY && matches!(memory_mode, MigrationMode::Precopy) {
             vm.stop_dirty_log()?;
         }
 
